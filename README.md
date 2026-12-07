@@ -1,6 +1,6 @@
 # AI Gym Management System
 
-Manage **members, fees, attendance and workout tracking**, with AI-powered insights.
+Manage **members, fees, attendance and workout tracking**, with AI-powered insights and a responsive home dashboard.
 
 ## Features
 - **Members**: add / search / edit / delete, goals, level, BMI
@@ -10,6 +10,7 @@ Manage **members, fees, attendance and workout tracking**, with AI-powered insig
 - **AI**: personalised workout plans (rule-based; Gemini if `GEMINI_API_KEY` set),
   churn / at-risk detection, renewal reminder text, Q&A assistant over live data
 - **Login**: secure login, admin and trainer roles, user management, change password (default admin / admin123)
+- **Home**: daily overview, expiring memberships, and shortcuts into common tasks
 - **Dashboard**: KPIs, monthly revenue chart, expiring memberships
 
 ## Setup
@@ -27,7 +28,7 @@ pytest tests/
 
 ## Structure
 ```
-app.py            Streamlit UI (7 pages)
+app.py            Streamlit UI (Home plus role-based management pages)
 auth.py           Login, roles (admin/trainer), PBKDF2 hashing
 theme.py          Gym dark theme + HD vector hero banner
 assets/hero.svg   Resolution-independent banner (sharp on HD/4K)

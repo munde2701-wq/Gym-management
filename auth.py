@@ -19,9 +19,9 @@ CREATE TABLE IF NOT EXISTS users (
 
 # Pages each role may open
 ROLE_PAGES = {
-    "admin": ["Dashboard", "Members", "Fees & Payments", "Attendance", "Workout Tracking",
+    "admin": ["Home", "Dashboard", "Members", "Fees & Payments", "Attendance", "Workout Tracking",
               "AI Insights", "AI Assistant", "Users"],
-    "trainer": ["Members", "Attendance", "Workout Tracking", "AI Insights"],
+    "trainer": ["Home", "Members", "Attendance", "Workout Tracking", "AI Insights"],
 }
 
 

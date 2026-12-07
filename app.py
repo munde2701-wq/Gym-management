@@ -18,45 +18,46 @@ MAX_ATTEMPTS = 5
 
 def login_page():
     hero()
-    _, mid, _ = st.columns([1, 1.2, 1])
-    with mid:
-        st.markdown("## 🔐 <span class='accent'>Member</span> Login", unsafe_allow_html=True)
-        st.session_state.setdefault("attempts", 0)
-        tab_login, tab_signup = st.tabs(["Login", "Register"])
-        with tab_login:
-            if st.session_state.attempts >= MAX_ATTEMPTS:
-                st.error("Too many failed attempts. Refresh the page to try again.")
-            else:
-                with st.form("login"):
-                    u = st.text_input("Username")
-                    p = st.text_input("Password", type="password")
-                    if st.form_submit_button("Login"):
-                        user = auth.authenticate(u, p)
-                        if user:
-                            st.session_state.user = user
-                            st.session_state.attempts = 0
-                            st.rerun()
+    with st.container(key="login_layout"):
+        _, mid, _ = st.columns([1, 1.2, 1])
+        with mid:
+            st.markdown("## 🔐 <span class='accent'>Member</span> Login", unsafe_allow_html=True)
+            st.session_state.setdefault("attempts", 0)
+            tab_login, tab_signup = st.tabs(["Login", "Register"])
+            with tab_login:
+                if st.session_state.attempts >= MAX_ATTEMPTS:
+                    st.error("Too many failed attempts. Refresh the page to try again.")
+                else:
+                    with st.form("login"):
+                        u = st.text_input("Username")
+                        p = st.text_input("Password", type="password")
+                        if st.form_submit_button("Login"):
+                            user = auth.authenticate(u, p)
+                            if user:
+                                st.session_state.user = user
+                                st.session_state.attempts = 0
+                                st.rerun()
+                            else:
+                                st.session_state.attempts += 1
+                                st.error(f"Invalid username or password "
+                                         f"({MAX_ATTEMPTS - st.session_state.attempts} attempts left)")
+            with tab_signup:
+                with st.form("signup", clear_on_submit=True):
+                    fn = st.text_input("Full name")
+                    un = st.text_input("Choose a username")
+                    pw = st.text_input("Password (min 6 characters)", type="password")
+                    pw2 = st.text_input("Confirm password", type="password")
+                    if st.form_submit_button("Create account"):
+                        if pw != pw2:
+                            st.error("Passwords do not match")
                         else:
-                            st.session_state.attempts += 1
-                            st.error(f"Invalid username or password "
-                                     f"({MAX_ATTEMPTS - st.session_state.attempts} attempts left)")
-        with tab_signup:
-            with st.form("signup", clear_on_submit=True):
-                fn = st.text_input("Full name")
-                un = st.text_input("Choose a username")
-                pw = st.text_input("Password (min 6 characters)", type="password")
-                pw2 = st.text_input("Confirm password", type="password")
-                if st.form_submit_button("Create account"):
-                    if pw != pw2:
-                        st.error("Passwords do not match")
-                    else:
-                        try:
-                            # Public signup is always 'trainer' - never 'admin'
-                            auth.create_user(un, pw, "trainer", fn)
-                            st.success("Account created! Open the Login tab and sign in.")
-                        except ValueError as ex:
-                            st.error(str(ex))
-        st.caption("Default admin: admin / admin123 - change it after first login.")
+                            try:
+                                # Public signup is always 'trainer' - never 'admin'
+                                auth.create_user(un, pw, "trainer", fn)
+                                st.success("Account created! Open the Login tab and sign in.")
+                            except ValueError as ex:
+                                st.error(str(ex))
+            st.caption("Default admin: admin / admin123 - change it after first login.")
 
 
 if "user" not in st.session_state:
@@ -66,7 +67,9 @@ if "user" not in st.session_state:
 user = st.session_state.user
 
 PAGES = auth.ROLE_PAGES[user["role"]]
-page = st.sidebar.radio("Navigation", PAGES)
+if st.session_state.get("navigation_page") not in PAGES:
+    st.session_state["navigation_page"] = "Home"
+page = st.sidebar.radio("Navigation", PAGES, key="navigation_page")
 st.sidebar.divider()
 st.sidebar.write(f"👤 **{user['full_name'] or user['username']}** ({user['role']})")
 with st.sidebar.expander("Change password"):
@@ -94,6 +97,66 @@ def member_picker(label="Member", key=None):
     opts = {f"{m['name']} (#{m['id']})": m["id"] for m in ms}
     return opts[st.selectbox(label, list(opts), key=key)]
 
+
+def navigate_to(page_name):
+    st.session_state["navigation_page"] = page_name
+
+
+# ------------------------------------------------------------------------ Home
+if page == "Home":
+    hero()
+    display_name = user["full_name"] or user["username"]
+    st.title(f"Welcome back, {display_name}")
+    st.caption("Your gym operations, all in one place. Here's what is happening today.")
+
+    stats = db.dashboard_stats()
+    metrics = [
+        ("Total members", stats["total_members"]),
+        ("Active members", stats["active_members"]),
+        ("Today's check-ins", stats["today_visits"]),
+    ]
+    if "Fees & Payments" in PAGES:
+        metrics.append(("Revenue this month", f"Rs {stats['month_revenue']:,.0f}"))
+    metric_columns = st.columns(len(metrics))
+    for column, (label, value) in zip(metric_columns, metrics):
+        column.metric(label, value)
+
+    st.subheader("Quick actions")
+    actions = [
+        ("Manage members", "Members"),
+        ("Record attendance", "Attendance"),
+        ("Track a workout", "Workout Tracking"),
+    ]
+    if "Fees & Payments" in PAGES:
+        actions.insert(1, ("Renew a membership", "Fees & Payments"))
+    action_columns = st.columns(len(actions))
+    for column, (label, target) in zip(action_columns, actions):
+        column.button(label, key=f"home_{target}", on_click=navigate_to, args=(target,))
+
+    st.divider()
+    left, right = st.columns([1.2, 1])
+    with left:
+        st.subheader("Today's check-ins")
+        visits = db.attendance_for(day=date.today().isoformat())
+        if visits:
+            st.dataframe(
+                pd.DataFrame(visits)[["name", "check_in", "check_out"]],
+                use_container_width=True,
+                hide_index=True,
+            )
+        else:
+            st.caption("No check-ins recorded today.")
+    with right:
+        st.subheader("Memberships expiring soon")
+        expiring = db.expiring_members(7)
+        if expiring:
+            st.dataframe(
+                pd.DataFrame(expiring)[["name", "phone", "expiry_date"]],
+                use_container_width=True,
+                hide_index=True,
+            )
+        else:
+            st.caption("No memberships expiring in the next 7 days.")
 
 # ------------------------------------------------------------------ Dashboard
 if page == "Dashboard":

@@ -73,6 +73,9 @@ import auth
 def test_auth_flow(path):
     auth.init_auth()
     assert auth.authenticate("admin", "admin123")["role"] == "admin"
+    assert "Home" in auth.ROLE_PAGES["admin"]
+    assert "Home" in auth.ROLE_PAGES["trainer"]
+    assert "Fees & Payments" not in auth.ROLE_PAGES["trainer"]
     assert auth.authenticate("admin", "wrong") is None
     auth.create_user("Coach1", "secret1", "trainer")
     u = auth.authenticate("coach1", "secret1")
