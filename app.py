@@ -1,5 +1,5 @@
 """AI Gym Management System - Streamlit UI.  Run: streamlit run app.py"""
-from datetime import date
+from datetime import date, datetime, time, timedelta
 import pandas as pd
 import streamlit as st
 import database as db
@@ -23,8 +23,8 @@ def login_page():
         with mid:
             st.markdown("## 🔐 <span class='accent'>Member</span> Login", unsafe_allow_html=True)
             st.session_state.setdefault("attempts", 0)
-            tab_login, tab_signup = st.tabs(["Login", "Register"])
-            with tab_login:
+            login_tab, signup_tab, forgot_tab = st.tabs(["Login", "Register", "Forgot password"])
+            with login_tab:
                 if st.session_state.attempts >= MAX_ATTEMPTS:
                     st.error("Too many failed attempts. Refresh the page to try again.")
                 else:
@@ -41,23 +41,61 @@ def login_page():
                                 st.session_state.attempts += 1
                                 st.error(f"Invalid username or password "
                                          f"({MAX_ATTEMPTS - st.session_state.attempts} attempts left)")
-            with tab_signup:
+            with signup_tab:
                 with st.form("signup", clear_on_submit=True):
-                    fn = st.text_input("Full name")
-                    un = st.text_input("Choose a username")
-                    pw = st.text_input("Password (min 6 characters)", type="password")
-                    pw2 = st.text_input("Confirm password", type="password")
+                    full_name = st.text_input("Full name")
+                    username = st.text_input("Choose a username")
+                    email = st.text_input("Recovery email")
+                    password = st.text_input("Password (min 6 characters)", type="password")
+                    confirm = st.text_input("Confirm password", type="password")
                     if st.form_submit_button("Create account"):
-                        if pw != pw2:
+                        if password != confirm:
                             st.error("Passwords do not match")
                         else:
                             try:
-                                # Public signup is always 'trainer' - never 'admin'
-                                auth.create_user(un, pw, "trainer", fn)
-                                st.success("Account created! Open the Login tab and sign in.")
+                                auth.create_user(username, password, "trainer", full_name, email=email)
+                                st.success("Account created. Sign in from the Login tab.")
                             except ValueError as ex:
                                 st.error(str(ex))
+            with forgot_tab:
+                st.caption("We'll send a one-time reset link if the account has a recovery email.")
+                with st.form("forgot_password", clear_on_submit=True):
+                    username = st.text_input("Username")
+                    if st.form_submit_button("Send reset link"):
+                        try:
+                            auth.request_password_reset(username)
+                            st.success("If the account has a recovery email, a reset link has been sent.")
+                        except RuntimeError as ex:
+                            st.error(str(ex))
             st.caption("Default admin: admin / admin123 - change it after first login.")
+
+
+def password_reset_page(token):
+    hero()
+    _, mid, _ = st.columns([1, 1.2, 1])
+    with mid:
+        st.markdown("## 🔐 Reset password")
+        with st.form("reset_password", clear_on_submit=True):
+            password = st.text_input("New password (at least 6 characters)", type="password")
+            confirm = st.text_input("Confirm new password", type="password")
+            if st.form_submit_button("Reset password"):
+                if password != confirm:
+                    st.error("Passwords do not match.")
+                else:
+                    try:
+                        auth.consume_password_reset_token(token, password)
+                        st.query_params.clear()
+                        st.success("Password updated. You can now sign in.")
+                        if st.button("Return to login"):
+                            st.rerun()
+                    except ValueError as ex:
+                        st.error(str(ex))
+
+
+reset_token = st.query_params.get("reset_token")
+if reset_token:
+    password_reset_page(reset_token)
+    st.stop()
 
 
 if "user" not in st.session_state:
@@ -102,62 +140,6 @@ def navigate_to(page_name):
     st.session_state["navigation_page"] = page_name
 
 
-# ------------------------------------------------------------------------ Home
-if page == "Home":
-    hero()
-    display_name = user["full_name"] or user["username"]
-    st.title(f"Welcome back, {display_name}")
-    st.caption("Your gym operations, all in one place. Here's what is happening today.")
-
-    stats = db.dashboard_stats()
-    metrics = [
-        ("Total members", stats["total_members"]),
-        ("Active members", stats["active_members"]),
-        ("Today's check-ins", stats["today_visits"]),
-    ]
-    if "Fees & Payments" in PAGES:
-        metrics.append(("Revenue this month", f"Rs {stats['month_revenue']:,.0f}"))
-    metric_columns = st.columns(len(metrics))
-    for column, (label, value) in zip(metric_columns, metrics):
-        column.metric(label, value)
-
-    st.subheader("Quick actions")
-    actions = [
-        ("Manage members", "Members"),
-        ("Record attendance", "Attendance"),
-        ("Track a workout", "Workout Tracking"),
-    ]
-    if "Fees & Payments" in PAGES:
-        actions.insert(1, ("Renew a membership", "Fees & Payments"))
-    action_columns = st.columns(len(actions))
-    for column, (label, target) in zip(action_columns, actions):
-        column.button(label, key=f"home_{target}", on_click=navigate_to, args=(target,))
-
-    st.divider()
-    left, right = st.columns([1.2, 1])
-    with left:
-        st.subheader("Today's check-ins")
-        visits = db.attendance_for(day=date.today().isoformat())
-        if visits:
-            st.dataframe(
-                pd.DataFrame(visits)[["name", "check_in", "check_out"]],
-                use_container_width=True,
-                hide_index=True,
-            )
-        else:
-            st.caption("No check-ins recorded today.")
-    with right:
-        st.subheader("Memberships expiring soon")
-        expiring = db.expiring_members(7)
-        if expiring:
-            st.dataframe(
-                pd.DataFrame(expiring)[["name", "phone", "expiry_date"]],
-                use_container_width=True,
-                hide_index=True,
-            )
-        else:
-            st.caption("No memberships expiring in the next 7 days.")
-
 # ------------------------------------------------------------------ Dashboard
 if page == "Dashboard":
     hero()
@@ -182,6 +164,55 @@ if page == "Dashboard":
         e = db.expiring_members(7)
         st.dataframe(pd.DataFrame(e)[["name", "phone", "expiry_date"]] if e else pd.DataFrame(),
                      use_container_width=True)
+
+# ------------------------------------------------------------------------ Home
+elif page == "Home":
+    hero()
+    display_name = user["full_name"] or user["username"]
+    st.title(f"Welcome back, {display_name}")
+    st.caption("Your gym operations, all in one place. Here's what is happening today.")
+    stats = db.dashboard_stats()
+    metrics = [
+        ("Total members", stats["total_members"]),
+        ("Active members", stats["active_members"]),
+        ("Today's check-ins", stats["today_visits"]),
+    ]
+    if "Fees & Payments" in PAGES:
+        metrics.append(("Revenue this month", f"Rs {stats['month_revenue']:,.0f}"))
+    columns = st.columns(len(metrics))
+    for column, (label, value) in zip(columns, metrics):
+        column.metric(label, value)
+    st.subheader("Quick actions")
+    actions = [
+        ("Manage members", "Members"),
+        ("Record attendance", "Attendance"),
+        ("Track a workout", "Workout Tracking"),
+    ]
+    if "Fees & Payments" in PAGES:
+        actions.insert(1, ("Renew a membership", "Fees & Payments"))
+    action_columns = st.columns(len(actions))
+    for column, (label, target) in zip(action_columns, actions):
+        column.button(label, key=f"home_{target}", on_click=navigate_to, args=(target,))
+    st.divider()
+    left, right = st.columns([1.2, 1])
+    with left:
+        st.subheader("Today's check-ins")
+        visits = db.attendance_for(day=date.today().isoformat())
+        if visits:
+            st.dataframe(
+                pd.DataFrame(visits)[["name", "check_in", "check_out"]],
+                use_container_width=True, hide_index=True)
+        else:
+            st.caption("No check-ins recorded today.")
+    with right:
+        st.subheader("Memberships expiring soon")
+        expiring = db.expiring_members(7)
+        if expiring:
+            st.dataframe(
+                pd.DataFrame(expiring)[["name", "phone", "expiry_date"]],
+                use_container_width=True, hide_index=True)
+        else:
+            st.caption("No memberships expiring in the next 7 days.")
 
 # -------------------------------------------------------------------- Members
 elif page == "Members":
@@ -355,6 +386,94 @@ elif page == "AI Assistant":
         st.session_state.chat.append(("assistant", ai.ask_assistant(q)))
         st.rerun()
 
+# --------------------------------------------------------------------- Classes
+elif page == "Classes":
+    st.title("📅 Classes & Scheduling")
+    upcoming = db.list_classes()
+    if upcoming:
+        class_df = pd.DataFrame(upcoming)
+        class_df["availability"] = class_df.apply(
+            lambda row: f"{row['enrolled']}/{row['capacity']}", axis=1)
+        st.dataframe(
+            class_df[["name", "trainer", "starts_at", "duration_minutes", "availability", "description"]],
+            use_container_width=True, hide_index=True)
+    else:
+        st.info("No upcoming classes are scheduled.")
+
+    tab_book, tab_roster, tab_add = st.tabs(["Enroll member", "Class roster", "Schedule class"])
+    with tab_book:
+        if upcoming:
+            class_options = {
+                f"{item['name']} — {item['starts_at']} ({item['enrolled']}/{item['capacity']})": item["id"]
+                for item in upcoming
+            }
+            selected_class = st.selectbox("Class", list(class_options), key="book_class")
+            member_id = member_picker("Member to enroll", key="class_member")
+            if member_id and st.button("Enroll member"):
+                try:
+                    db.enroll_member(class_options[selected_class], member_id)
+                    st.success("Member enrolled.")
+                    st.rerun()
+                except ValueError as ex:
+                    st.error(str(ex))
+        else:
+            st.caption("Schedule a class before enrolling members.")
+
+    with tab_roster:
+        if upcoming:
+            roster_options = {
+                f"{item['name']} — {item['starts_at']}": item["id"] for item in upcoming
+            }
+            selected_roster = st.selectbox(
+                "Class roster", list(roster_options), key="roster_class")
+            roster_class = roster_options[selected_roster]
+            roster = db.class_roster(roster_class)
+            if roster:
+                st.dataframe(pd.DataFrame(roster), use_container_width=True, hide_index=True)
+                member_options = {f"{item['name']} (#{item['id']})": item["id"] for item in roster}
+                selected_member = st.selectbox("Cancel a booking", list(member_options))
+                if st.button("Cancel enrollment"):
+                    db.cancel_class_booking(roster_class, member_options[selected_member])
+                    st.success("Enrollment cancelled.")
+                    st.rerun()
+            else:
+                st.caption("No members are enrolled in this class.")
+
+    with tab_add:
+        with st.form("create_class", clear_on_submit=True):
+            class_name = st.text_input("Class name")
+            trainer_name = st.text_input("Trainer", user["full_name"] or user["username"])
+            start_date = st.date_input("Date", value=date.today() + timedelta(days=1))
+            start_time = st.time_input("Start time", value=time(18, 0))
+            c1, c2 = st.columns(2)
+            duration = c1.number_input("Duration (minutes)", min_value=1, max_value=360, value=60)
+            capacity = c2.number_input("Capacity", min_value=1, max_value=200, value=15)
+            description = st.text_area("Description")
+            if st.form_submit_button("Schedule class"):
+                try:
+                    db.create_class(
+                        class_name, trainer_name,
+                        datetime.combine(start_date, start_time).isoformat(timespec="minutes"),
+                        duration, capacity, description)
+                    st.success("Class scheduled.")
+                    st.rerun()
+                except ValueError as ex:
+                    st.error(str(ex))
+
+# ------------------------------------------------------------------------ About
+elif page == "About":
+    hero()
+    st.title("About FitZone AI")
+    st.markdown(
+        "FitZone AI brings everyday gym operations together in one place. "
+        "Manage memberships, track attendance and workouts, schedule group classes, "
+        "and use AI-powered insights to help members stay on track.")
+    st.subheader("Built for a stronger community")
+    st.write(
+        "Our goal is to make it easier for gym teams to spend less time on paperwork "
+        "and more time supporting members. The gym artwork above is included with the "
+        "app, so this page works without an external image service.")
+
 # ---------------------------------------------------------------------- Users
 elif page == "Users":
     st.title("🔑 Users")
@@ -362,6 +481,19 @@ elif page == "Users":
     with tab1:
         us = auth.list_users()
         st.dataframe(pd.DataFrame(us), use_container_width=True)
+        if us:
+            user_options = {f"{u['username']} ({u['role']})": u for u in us}
+            selected_user = st.selectbox("Set recovery email", list(user_options))
+            selected = user_options[selected_user]
+            with st.form("set_recovery_email"):
+                recovery_email = st.text_input("Recovery email", selected["email"] or "")
+                if st.form_submit_button("Save recovery email"):
+                    try:
+                        auth.set_user_email(selected["id"], recovery_email)
+                        st.success("Recovery email updated.")
+                        st.rerun()
+                    except ValueError as ex:
+                        st.error(str(ex))
         opts = {f"{u['username']} ({u['role']})": u["id"] for u in us if u["id"] != user["id"]}
         if opts:
             pick = st.selectbox("Delete user", list(opts))
@@ -374,10 +506,11 @@ elif page == "Users":
         with st.form("add_user", clear_on_submit=True):
             un = st.text_input("Username")
             fn = st.text_input("Full name")
+            email = st.text_input("Recovery email")
             pw = st.text_input("Password", type="password")
             role = st.selectbox("Role", auth.ROLES)
             if st.form_submit_button("Create user"):
                 try:
-                    auth.create_user(un, pw, role, fn); st.success("User created")
+                    auth.create_user(un, pw, role, fn, email=email); st.success("User created")
                 except ValueError as ex:
                     st.error(str(ex))

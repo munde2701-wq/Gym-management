@@ -54,6 +54,22 @@ CREATE TABLE IF NOT EXISTS workouts (
     weight_kg REAL,
     notes TEXT
 );
+CREATE TABLE IF NOT EXISTS gym_classes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    trainer TEXT NOT NULL,
+    starts_at TEXT NOT NULL,
+    duration_minutes INTEGER NOT NULL CHECK (duration_minutes > 0),
+    capacity INTEGER NOT NULL CHECK (capacity > 0),
+    description TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS class_bookings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    class_id INTEGER NOT NULL REFERENCES gym_classes(id) ON DELETE CASCADE,
+    member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    booked_at TEXT NOT NULL,
+    UNIQUE(class_id, member_id)
+);
 """
 
 DEFAULT_PLANS = [("Monthly", 30, 1500), ("Quarterly", 90, 4000),
@@ -292,3 +308,85 @@ def dashboard_stats(path=None):
                 "SELECT COALESCE(SUM(amount),0) FROM payments WHERE substr(paid_on,1,7)=?",
                 (month,)).fetchone()[0],
         }
+
+
+# ---------- classes ----------
+def create_class(name, trainer, starts_at, duration_minutes, capacity, description="", path=None):
+    name = name.strip()
+    trainer = trainer.strip()
+    if not name or not trainer:
+        raise ValueError("Class name and trainer are required")
+    try:
+        start = datetime.fromisoformat(starts_at)
+    except (TypeError, ValueError):
+        raise ValueError("Class start time must be a valid local date and time")
+    if start.tzinfo is not None:
+        raise ValueError("Class start time must use local time without a timezone")
+    if start <= datetime.now():
+        raise ValueError("Class must be scheduled in the future")
+    if duration_minutes <= 0 or capacity <= 0:
+        raise ValueError("Duration and capacity must be positive")
+    with get_conn(path) as c:
+        cur = c.execute(
+            """INSERT INTO gym_classes(name,trainer,starts_at,duration_minutes,capacity,description)
+               VALUES (?,?,?,?,?,?)""",
+            (name, trainer, start.isoformat(timespec="minutes"), duration_minutes,
+             capacity, description.strip()))
+        return cur.lastrowid
+
+
+def list_classes(include_past=False, path=None):
+    query = """SELECT gc.*, COUNT(cb.id) AS enrolled
+               FROM gym_classes gc LEFT JOIN class_bookings cb ON cb.class_id=gc.id"""
+    args = []
+    if not include_past:
+        query += " WHERE gc.starts_at>=?"
+        args.append(datetime.now().isoformat(timespec="minutes"))
+    query += " GROUP BY gc.id ORDER BY gc.starts_at"
+    with get_conn(path) as c:
+        return [dict(row) for row in c.execute(query, args)]
+
+
+def enroll_member(class_id, member_id, path=None):
+    with get_conn(path) as c:
+        c.execute("BEGIN IMMEDIATE")
+        scheduled = c.execute(
+            "SELECT starts_at,capacity FROM gym_classes WHERE id=?", (class_id,)).fetchone()
+        if not scheduled:
+            raise ValueError("Class not found")
+        if scheduled["starts_at"] < datetime.now().isoformat(timespec="minutes"):
+            raise ValueError("This class has already started")
+        member = c.execute(
+            "SELECT active,expiry_date FROM members WHERE id=?", (member_id,)).fetchone()
+        if not member:
+            raise ValueError("Member not found")
+        if not member["active"] or (member["expiry_date"] and member["expiry_date"] < date.today().isoformat()):
+            raise ValueError("Only members with an active membership can enroll")
+        existing = c.execute(
+            "SELECT id FROM class_bookings WHERE class_id=? AND member_id=?",
+            (class_id, member_id)).fetchone()
+        if existing:
+            raise ValueError("Member is already enrolled in this class")
+        enrolled = c.execute(
+            "SELECT COUNT(*) FROM class_bookings WHERE class_id=?", (class_id,)).fetchone()[0]
+        if enrolled >= scheduled["capacity"]:
+            raise ValueError("This class is full")
+        c.execute(
+            "INSERT INTO class_bookings(class_id,member_id,booked_at) VALUES (?,?,?)",
+            (class_id, member_id, datetime.now().isoformat(timespec="minutes")))
+
+
+def class_roster(class_id, path=None):
+    with get_conn(path) as c:
+        return [dict(row) for row in c.execute(
+            """SELECT m.id,m.name,m.phone,cb.booked_at FROM class_bookings cb
+               JOIN members m ON m.id=cb.member_id WHERE cb.class_id=? ORDER BY m.name""",
+            (class_id,))]
+
+
+def cancel_class_booking(class_id, member_id, path=None):
+    with get_conn(path) as c:
+        cur = c.execute(
+            "DELETE FROM class_bookings WHERE class_id=? AND member_id=?", (class_id, member_id))
+        if cur.rowcount == 0:
+            raise ValueError("Booking not found")
